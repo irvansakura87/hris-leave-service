@@ -22,6 +22,10 @@ mvn spring-boot:run -Dspring-boot.run.profiles=postgres
 
 Semua request body menggunakan JSON.
 
+### Swagger UI
+
+Setelah aplikasi berjalan, buka `http://localhost:8080/swagger-ui/index.html` untuk mencoba endpoint melalui browser. Spesifikasi OpenAPI tersedia di `http://localhost:8080/v3/api-docs`.
+
 ### Membuat karyawan
 
 `POST /api/employees`

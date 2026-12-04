@@ -4,6 +4,7 @@ import com.example.hris.dto.EmployeeRequest;
 import com.example.hris.dto.EmployeeResponse;
 import com.example.hris.service.EmployeeService;
 import jakarta.validation.Valid;
+import org.springdoc.core.annotations.ParameterObject;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.web.PageableDefault;
@@ -35,7 +36,7 @@ public class EmployeeController {
     @GetMapping
     public Page<EmployeeResponse> findAll(
             @RequestParam(required = false) Long departmentId,
-            @PageableDefault(size = 20, sort = "id") Pageable pageable) {
+            @ParameterObject @PageableDefault(size = 20, sort = "id") Pageable pageable) {
         return employeeService.findAll(departmentId, pageable);
     }
 }
