@@ -1,6 +1,7 @@
 package com.example.hris.service;
 
 import com.example.hris.dto.LeaveResponse;
+import com.example.hris.dto.LeaveSearchFilter;
 import com.example.hris.dto.LeaveSubmissionRequest;
 import com.example.hris.entity.Employee;
 import com.example.hris.entity.LeaveRequest;
@@ -13,6 +14,8 @@ import java.time.DayOfWeek;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -88,6 +91,29 @@ public class LeaveRequestService {
         return toResponse(leave);
     }
 
+    /**
+     * Lists leave requests matching every supplied filter, newest first by default.
+     *
+     * <p>Runs inside a read-only transaction because the response needs the employee of each row and
+     * {@code spring.jpa.open-in-view} is disabled; the repository join-fetches the employee so the
+     * mapping below does not issue one query per row.
+     *
+     * <p>An employee or department id that matches no request yields an empty page rather than an
+     * error: the endpoint reports what exists, it does not assert that the ids exist.
+     */
+    @Transactional(readOnly = true)
+    public Page<LeaveResponse> search(LeaveSearchFilter filter, Pageable pageable) {
+        validateSearchPeriod(filter.fromDate(), filter.toDate());
+        return leaveRequestRepository.search(
+                        filter.employeeId(),
+                        filter.departmentId(),
+                        filter.status(),
+                        filter.fromDate(),
+                        filter.toDate(),
+                        pageable)
+                .map(LeaveRequestService::toResponse);
+    }
+
     private LeaveRequest findRequest(Long id) {
         return leaveRequestRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Leave request not found with id " + id));
@@ -106,6 +132,12 @@ public class LeaveRequestService {
         }
         if (startDate.isAfter(endDate)) {
             throw new BusinessException("startDate cannot be after endDate", HttpStatus.BAD_REQUEST);
+        }
+    }
+
+    private void validateSearchPeriod(LocalDate fromDate, LocalDate toDate) {
+        if (fromDate != null && toDate != null && fromDate.isAfter(toDate)) {
+            throw new BusinessException("fromDate cannot be after toDate", HttpStatus.BAD_REQUEST);
         }
     }
 

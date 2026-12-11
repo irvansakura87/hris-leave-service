@@ -6,9 +6,12 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.example.hris.dto.LeaveResponse;
+import com.example.hris.dto.LeaveSearchFilter;
 import com.example.hris.dto.LeaveSubmissionRequest;
 import com.example.hris.entity.Employee;
 import com.example.hris.entity.LeaveRequest;
@@ -18,11 +21,20 @@ import com.example.hris.repository.EmployeeRepository;
 import com.example.hris.repository.LeaveRequestRepository;
 import com.example.hris.service.LeaveRequestService;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.MockitoAnnotations;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
+import org.springframework.http.HttpStatus;
 
 class LeaveRequestServiceTest {
 
@@ -102,6 +114,80 @@ class LeaveRequestServiceTest {
         assertThatThrownBy(() -> service.approve(9L))
                 .isInstanceOf(BusinessException.class);
         assertThat(employee.getAnnualLeaveBalance()).isEqualTo(2);
+    }
+
+    @Test
+    void searchPassesEveryFilterToTheRepositoryAndMapsRowsToTheResponseShape() {
+        LeaveRequest leave = new LeaveRequest();
+        leave.setId(10L);
+        leave.setEmployee(employee);
+        leave.setStartDate(LocalDate.parse("2027-01-11"));
+        leave.setEndDate(LocalDate.parse("2027-01-15"));
+        leave.setWorkingDays(5);
+        leave.setReason("Family matter");
+        leave.setStatus(LeaveStatus.PENDING);
+        leave.setCreatedAt(LocalDateTime.parse("2026-12-01T10:00:00"));
+        when(leaveRequestRepository.search(any(), any(), any(), any(), any(), any(Pageable.class)))
+                .thenReturn(new PageImpl<>(List.of(leave)));
+
+        LeaveSearchFilter filter = new LeaveSearchFilter(
+                7L, 3L, LeaveStatus.PENDING, LocalDate.parse("2027-01-01"), LocalDate.parse("2027-01-31"));
+        Pageable pageable = PageRequest.of(0, 20, Sort.by(Sort.Direction.DESC, "createdAt"));
+
+        Page<LeaveResponse> page = service.search(filter, pageable);
+
+        ArgumentCaptor<Pageable> pageableCaptor = ArgumentCaptor.forClass(Pageable.class);
+        verify(leaveRequestRepository).search(
+                eq(7L),
+                eq(3L),
+                eq(LeaveStatus.PENDING),
+                eq(LocalDate.parse("2027-01-01")),
+                eq(LocalDate.parse("2027-01-31")),
+                pageableCaptor.capture());
+        assertThat(pageableCaptor.getValue()).isEqualTo(pageable);
+
+        assertThat(page.getContent()).singleElement().satisfies(response -> {
+            assertThat(response.id()).isEqualTo(10L);
+            assertThat(response.employeeId()).isEqualTo(7L);
+            assertThat(response.employeeName()).isEqualTo("Test Employee");
+            assertThat(response.startDate()).isEqualTo(LocalDate.parse("2027-01-11"));
+            assertThat(response.endDate()).isEqualTo(LocalDate.parse("2027-01-15"));
+            assertThat(response.workingDays()).isEqualTo(5);
+            assertThat(response.reason()).isEqualTo("Family matter");
+            assertThat(response.status()).isEqualTo(LeaveStatus.PENDING);
+            assertThat(response.createdAt()).isEqualTo(LocalDateTime.parse("2026-12-01T10:00:00"));
+            assertThat(response.decidedAt()).isNull();
+        });
+    }
+
+    @Test
+    void searchRejectsAReversedDateRangeWithoutQueryingTheDatabase() {
+        LeaveSearchFilter reversed = new LeaveSearchFilter(
+                null, null, null, LocalDate.parse("2027-01-31"), LocalDate.parse("2027-01-01"));
+
+        assertThatThrownBy(() -> service.search(reversed, PageRequest.of(0, 20)))
+                .isInstanceOf(BusinessException.class)
+                .hasMessage("fromDate cannot be after toDate")
+                .extracting(exception -> ((BusinessException) exception).getStatus())
+                .isEqualTo(HttpStatus.BAD_REQUEST);
+
+        verify(leaveRequestRepository, never()).search(any(), any(), any(), any(), any(), any(Pageable.class));
+    }
+
+    @Test
+    void searchAcceptsOmittedDatesAndASingleDayPeriod() {
+        when(leaveRequestRepository.search(any(), any(), any(), any(), any(), any(Pageable.class)))
+                .thenReturn(Page.empty());
+        LocalDate sameDay = LocalDate.parse("2027-01-11");
+
+        assertThat(service.search(new LeaveSearchFilter(null, null, null, null, null), PageRequest.of(0, 20)))
+                .isEmpty();
+        assertThat(service.search(new LeaveSearchFilter(null, null, null, sameDay, sameDay), PageRequest.of(0, 20)))
+                .isEmpty();
+        assertThat(service.search(new LeaveSearchFilter(null, null, null, sameDay, null), PageRequest.of(0, 20)))
+                .isEmpty();
+        assertThat(service.search(new LeaveSearchFilter(null, null, null, null, sameDay), PageRequest.of(0, 20)))
+                .isEmpty();
     }
 
     private LocalDate nextWeekday() {
