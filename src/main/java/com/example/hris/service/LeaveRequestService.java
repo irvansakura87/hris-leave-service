@@ -1,6 +1,7 @@
 package com.example.hris.service;
 
 import com.example.hris.dto.LeaveResponse;
+import com.example.hris.dto.LeaveSearchCriteria;
 import com.example.hris.dto.LeaveSubmissionRequest;
 import com.example.hris.entity.Employee;
 import com.example.hris.entity.LeaveRequest;
@@ -13,6 +14,11 @@ import java.time.DayOfWeek;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Set;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -21,6 +27,12 @@ import org.springframework.transaction.annotation.Transactional;
 public class LeaveRequestService {
 
     private static final List<LeaveStatus> BLOCKING_STATUSES = List.of(LeaveStatus.PENDING, LeaveStatus.APPROVED);
+
+    private static final int DEFAULT_PAGE_SIZE = 20;
+    private static final int MAX_PAGE_SIZE = 100;
+    private static final Sort DEFAULT_SORT = Sort.by(Sort.Direction.DESC, "createdAt");
+    private static final Set<String> SORTABLE_FIELDS =
+            Set.of("id", "createdAt", "startDate", "endDate", "status", "decidedAt");
 
     private final LeaveRequestRepository leaveRequestRepository;
     private final EmployeeRepository employeeRepository;
@@ -86,6 +98,56 @@ public class LeaveRequestService {
         leave.setStatus(LeaveStatus.REJECTED);
         leave.setDecidedAt(LocalDateTime.now());
         return toResponse(leave);
+    }
+
+    // Search
+    @Transactional(readOnly = true)
+    public Page<LeaveResponse> search(LeaveSearchCriteria criteria) {
+        LocalDate fromDate = criteria.fromDate();
+        LocalDate toDate = criteria.toDate();
+        if (fromDate != null && toDate != null && fromDate.isAfter(toDate)) {
+            throw new BusinessException("fromDate must not be after toDate", HttpStatus.BAD_REQUEST);
+        }
+
+        Pageable pageable = buildPageable(criteria);
+        return leaveRequestRepository.search(
+                        criteria.employeeId(),
+                        criteria.departmentId(),
+                        criteria.status(),
+                        fromDate,
+                        toDate,
+                        pageable)
+                .map(LeaveRequestService::toResponse);
+    }
+
+    // Pagination
+    private Pageable buildPageable(LeaveSearchCriteria criteria) {
+        int page = criteria.page() != null ? criteria.page() : 0;
+        int size = criteria.size() != null ? criteria.size() : DEFAULT_PAGE_SIZE;
+        if (page < 0) {
+            throw new BusinessException("page must not be negative", HttpStatus.BAD_REQUEST);
+        }
+        if (size < 1 || size > MAX_PAGE_SIZE) {
+            throw new BusinessException("size must be between 1 and " + MAX_PAGE_SIZE, HttpStatus.BAD_REQUEST);
+        }
+        return PageRequest.of(page, size, parseSort(criteria.sort()));
+    }
+
+
+    //Sorting
+    private Sort parseSort(String sort) {
+        if (sort == null || sort.isBlank()) {
+            return DEFAULT_SORT;
+        }
+        String[] parts = sort.split(",");
+        String field = parts[0].trim();
+        if (!SORTABLE_FIELDS.contains(field)) {
+            throw new BusinessException("Unsupported sort field: " + field, HttpStatus.BAD_REQUEST);
+        }
+        Sort.Direction direction = parts.length > 1 && "desc".equalsIgnoreCase(parts[1].trim())
+                ? Sort.Direction.DESC
+                : Sort.Direction.ASC;
+        return Sort.by(direction, field);
     }
 
     private LeaveRequest findRequest(Long id) {
